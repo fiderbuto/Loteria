@@ -86,6 +86,11 @@
     border-radius: 8px;
     margin-top: 4px;
   }
+  .tabla-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  @media (max-width:520px) {
+    table.resultados { font-size:0.8rem; }
+    table.resultados th, table.resultados td { padding:6px 3px; }
+  }
   table.resultados {
     width: 100%;
     border-collapse: collapse;
@@ -139,14 +144,17 @@
   var API_URL = 'https://script.google.com/macros/s/AKfycbynuuchAK6E59B0Igj0C2mERr5Xhj3-pRKRqZY0lTFGhscOk3enao2iKpwjKAj_YhivhA/exec';
   // ---------------------------------------------------
 
+  var sinResultados = false; // true mientras la consulta no tiene resultados (estado null o 0)
+
   function textoEstado(status) {
+    if (status === null) return 'el sorteo aún no ha comenzado o todavía no hay resultados. Los premios aparecerán cuando se publiquen';
     switch (status) {
       case 0: return 'el sorteo aún no se ha celebrado';
       case 1: return 'sorteo en curso';
       case 2: return 'resultados provisionales';
       case 3: return 'resultados semioficiales';
       case 4: return 'resultados oficiales';
-      default: return 'estado desconocido';
+      default: return 'no se ha podido saber el estado del sorteo (código recibido: ' + JSON.stringify(status) + '). Si todos los premios salen a 0,00 €, lo más probable es que aún no haya resultados';
     }
   }
 
@@ -249,7 +257,7 @@
       var rp = Object.keys(repetidos);
       html += '<h2 class="grupo">' + titulo(g) + '</h2>';
       if (rp.length) html += '<div class="vista">Repetidos en este grupo: ' + rp.join(', ') + '</div>';
-      html += t;
+      html += '<div class="tabla-wrap">' + t + '</div>';
     });
     cont.innerHTML = html;
   }
@@ -306,7 +314,8 @@
       g.filas.forEach(function(f) {
         var r = mapa[f.numero] || {};
         var premioTexto, prem = 0;
-        if (r.error) premioTexto = 'Error';
+        if (sinResultados) premioTexto = '—';
+        else if (r.error) premioTexto = 'Error';
         else if (r.premio === null || r.premio === undefined) premioTexto = '—';
         else { prem = Number(r.premio) * f.cantidad / DECIMO; premioTexto = euros(prem); }
         totJug += f.cantidad; totRec += f.recargo; totPrem += prem;
@@ -314,13 +323,13 @@
           '</td><td class="num">' + euros(f.recargo) + '</td><td class="num' + (prem > 0 ? ' gana' : '') + '">' + premioTexto + '</td></tr>';
       });
       t += '</tbody><tfoot><tr><td colspan="2">' + (g.nombre === '' ? 'Totales' : 'Total del grupo') + '</td><td class="num">' + euros(totJug) + '</td><td class="num">' + euros(totRec) +
-        '</td><td class="num">' + euros(totPrem) + '</td></tr>' +
-        '<tr><td colspan="4">Balance (premio − jugado − recargo)</td><td class="num">' + euros(totPrem - totJug - totRec) + '</td></tr>';
+        '</td><td class="num">' + (sinResultados ? '—' : euros(totPrem)) + '</td></tr>' +
+        (sinResultados ? '' : '<tr><td colspan="4">Balance (premio − jugado − recargo)</td><td class="num">' + euros(totPrem - totJug - totRec) + '</td></tr>');
       t += '</tfoot></table>';
       var resumen = '<div class="resumen"><div>Premios totales' + (g.nombre === '' ? '' : ' del grupo') + '</div>' +
-        '<div class="premio' + (totPrem > 0 ? ' gana' : '') + '">' + euros(totPrem) + '</div>' +
-        '<div class="sec">Coste: ' + euros(totJug + totRec) + ' (jugado ' + euros(totJug) + ' + recargo ' + euros(totRec) + ') · Balance: ' + euros(totPrem - totJug - totRec) + '</div></div>';
-      html += '<h2 class="grupo">' + titulo(g) + '</h2>' + resumen + t;
+        '<div class="premio' + (totPrem > 0 ? ' gana' : '') + '">' + (sinResultados ? '—' : euros(totPrem)) + '</div>' +
+        '<div class="sec">Coste: ' + euros(totJug + totRec) + ' (jugado ' + euros(totJug) + ' + recargo ' + euros(totRec) + ')' + (sinResultados ? ' · Aún sin resultados' : ' · Balance: ' + euros(totPrem - totJug - totRec)) + '</div></div>';
+      html += '<h2 class="grupo">' + titulo(g) + '</h2>' + resumen + '<div class="tabla-wrap">' + t + '</div>';
     });
     return html;
   }
@@ -340,6 +349,7 @@
       .then(function(r) { return r.json(); })
       .then(function(data) {
         if (!data.ok) { mensaje.textContent = 'Error: ' + data.error; return; }
+        sinResultados = (data.estadoSorteo === null || data.estadoSorteo === 0);
         mensaje.textContent = textoEstado(data.estadoSorteo) + '.';
 
         var mapa = {};

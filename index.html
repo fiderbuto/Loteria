@@ -111,6 +111,7 @@
   h2.grupo { font-size:1.05rem; color:var(--color-primario); margin:22px 0 4px; }
   .gana { color:#1a7f37; font-weight:700; }
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
 <div class="tarjeta">
@@ -123,8 +124,8 @@
     (números de 5 cifras). No guarda nada, solo consulta.
   </div>
 
-  <label for="archivo">Archivo CSV (número; cantidad; recargo; descripción; grupo)</label>
-  <input type="file" id="archivo" accept=".csv,.txt,text/csv,text/plain">
+  <label for="archivo">Archivo Excel o CSV (número; cantidad; recargo; descripción; grupo)</label>
+  <input type="file" id="archivo" accept=".xlsx,.xlsm,.xls,.csv,.txt">
   <div id="vista" class="vista"></div>
   <div id="universo"></div>
 
@@ -195,7 +196,12 @@
     texto = texto.replace(/^﻿/, '');
     var primera = texto.split(/\r?\n/)[0] || '';
     var sep = primera.indexOf(';') > -1 ? ';' : (primera.indexOf('\t') > -1 ? '\t' : ',');
-    var regs = leerRegistros(texto, sep), out = [], errores = [];
+    return procesarRegistros(leerRegistros(texto, sep));
+  }
+
+  // Convierte registros (listas de campos) en filas; sirve para CSV y para Excel
+  function procesarRegistros(regs) {
+    var out = [], errores = [];
     if (!regs.length) return { filas: [], errores: ['El archivo está vacío.'] };
     regs.forEach(function(c, idx) {
       c = c.map(function(x) { return x.trim(); });
@@ -248,6 +254,19 @@
     cont.innerHTML = html;
   }
 
+  function esExcel(bytes) {
+    return (bytes[0] === 0x50 && bytes[1] === 0x4B) || (bytes[0] === 0xD0 && bytes[1] === 0xCF); // xlsx (zip) o xls antiguo
+  }
+
+  function leerExcel(bytes) {
+    var wb = XLSX.read(bytes, { type: 'array' });
+    var hoja = wb.Sheets[wb.SheetNames[0]];
+    var datos = XLSX.utils.sheet_to_json(hoja, { header: 1, raw: true, defval: '' });
+    return datos.map(function(fila) {
+      return fila.map(function(v) { return v === null || v === undefined ? '' : String(v); });
+    });
+  }
+
   document.getElementById('archivo').addEventListener('change', function(ev) {
     var f = ev.target.files[0];
     var vista = document.getElementById('vista');
@@ -258,10 +277,16 @@
     if (!f) return;
     var lector = new FileReader();
     lector.onload = function() {
-      var bytes = new Uint8Array(lector.result), texto;
+      var bytes = new Uint8Array(lector.result), texto, r;
+      if (esExcel(bytes)) {
+        if (typeof XLSX === 'undefined') { vista.textContent = 'No se pudo cargar el lector de Excel (¿sin conexión?). Guarda el archivo como CSV y vuelve a intentarlo.'; return; }
+        try { r = procesarRegistros(leerExcel(bytes)); }
+        catch (e) { vista.textContent = 'No se pudo leer el archivo de Excel.'; return; }
+      } else {
       try { texto = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }   // UTF-8 (con o sin BOM)
       catch (e) { texto = new TextDecoder('windows-1252').decode(bytes); }       // ANSI, el CSV típico de Excel
-      var r = parsearCSV(texto);
+      r = parsearCSV(texto);
+      }
       filas = r.filas;
       var txt = filas.length + ' número(s) cargado(s).';
       if (r.errores.length) txt += ' Avisos: ' + r.errores.join(' ');
